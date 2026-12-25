@@ -1,25 +1,6 @@
 namespace appchat
 
-/// What the window shows. Its look is in `app.style`.
-fn view(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
-    match s.stage { .Outside | .Knocking => door(s, o), _ => room(s, o) }
-}
-
-/// The first screen: who are you, and where is the chat?
-fn door(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
-    let knocking = s.stage is .Knocking
-    let parts: Vec<oxy.native.Element<Msg>> = [
-        o.header(.{}, [o.h1("Appchat"), o.p("Talk to everybody on the same server.")]),
-        o.field("Name", o.input(.{ value: s.place.name.clone(), placeholder: "Ann", disabled: knocking }).onChange(Msg.Name)),
-        o.field("Server", o.input(.{ value: s.place.address.clone(), disabled: knocking }).onChange(Msg.Address)),
-    ]
-    if s.problem != "" { parts.push(o.p(s.problem.clone()).className("problem")) }
-    parts.push(o.button(if knocking { "Joining..." } else { "Join" }).disabled(knocking))
-    o.div(.{ className: "door" }, [
-        o.form(.{ className: "card" }, move parts).onSubmit(.Join),
-    ])
-}
-
+/// The second screen: who is here, what they said, and a field for the next message.
 fn room(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
     let inside = s.stage is .Inside
     let people: Vec<oxy.native.Element<Msg>> = []

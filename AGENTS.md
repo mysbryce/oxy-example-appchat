@@ -11,5 +11,5 @@ blood run server.main     # the server, which does not end by itself
 - `app` runs only on Windows for now. `server` and `wire` also run on Linux.
 - Blood is pre-alpha: look things up with `blood guide TOPIC` and `blood show NAME`, not from memory.
 - `server` and `app` are never the same version for everybody, so a new kind of message needs a new variant in `wire`, and the old ones stay.
-- Tests are next to the code, in `NAME_tests.blood`. Logic without sockets belongs in `client.blood` or `room.blood`, where a test needs no network.
+- `README.md` says what is in each folder. A test is next to the code, in `NAME_tests.blood`, and only a test with the real window is in `app/tests`. Logic without sockets belongs in `client.blood` or `room.blood`, where a test needs no network.
 - Everything is in English. Commits follow [Conventional Commits](https://www.conventionalcommits.org/), in one line.

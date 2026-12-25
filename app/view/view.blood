@@ -1,0 +1,6 @@
+namespace appchat
+
+/// What the window shows. Its look is in `app.style`.
+fn view(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
+    match s.stage { .Outside | .Knocking => door(s, o), _ => room(s, o) }
+}

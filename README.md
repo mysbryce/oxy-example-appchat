@@ -48,18 +48,22 @@ The others then write the address of your computer into the app, such as `192.16
 
 | Folder | What it is |
 |---|---|
-| [`app`](app) | the Oxy app |
-| [`server`](server) | the WebSocket server, and its SQLite file |
-| [`wire`](wire) | the messages between the two, which both use |
+| [`app`](app) | the Oxy app, with [the folders that every Oxy app has](https://oxy.bloodpkgs.org/structure) |
+| [`app/state`](app/state) | what the app knows, the messages that can come, and `update`, which says what each one changes |
+| [`app/view`](app/view) | what the window shows: the [door](app/view/door.blood), the [room](app/view/room.blood), and [how both look](app/view/app.style) |
+| [`app/services`](app/services) | the connection to the server |
+| [`app/tests`](app/tests) | the test that uses the real window |
+| [`server`](server) | the program that everybody connects to |
+| [`server/network`](server/network) | the sockets, and the frames of a WebSocket |
+| [`server/chat`](server/chat) | who is here and what they said, and the SQLite file |
+| [`wire`](wire) | the messages between the app and the server, which both use |
 
-The app is the usual three parts of Oxy: a `State`, the messages in `Msg`, and an `update` that changes the state. All of it is in [`chat.blood`](app/chat.blood), and [`view.blood`](app/view.blood) shows it.
-
-The connection runs in a thread of its own ([`connection.blood`](app/connection.blood)), so the window never waits for the network:
+The connection runs in a thread of its own ([`connection.blood`](app/services/connection.blood)), so the window never waits for the network:
 
 - `update` puts an `Order` into a channel, such as `Say("Hi")`, and the thread sends it to the server.
 - What the server says becomes a message of the app with `oxy.send`, which any thread can call.
 
-The server has one thread for everybody ([`serve.blood`](server/serve.blood)). [`client.blood`](server/client.blood) reads the frames of one connection, [`room.blood`](server/room.blood) knows who is here and what they said, and [`store.blood`](server/store.blood) has the three SQL statements. Neither `client.blood` nor `room.blood` touches a socket, so their tests need none.
+The server has one thread for everybody ([`serve.blood`](server/network/serve.blood)). [`client.blood`](server/network/client.blood) reads the frames of one connection, [`room.blood`](server/chat/room.blood) knows who is here and what they said, and [`store.blood`](server/chat/store.blood) has the three SQL statements. Neither `client.blood` nor `room.blood` touches a socket, so their tests need none.
 
 A message is JSON, so other programs can take part: `{"Join":{"0":"Ann"}}` first, then `{"Say":{"0":"Hi"}}`. Web pages cannot, because the server refuses browsers. Otherwise any website that you visit could read along.
 
