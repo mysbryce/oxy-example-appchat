@@ -1,0 +1,58 @@
+namespace appchat
+
+/// Waits for the next message that is about the connection, and says which one it was.
+fn next_news() -> str needs { oxy.WindowSys, std.sys.Clock } {
+    let end = std.sys.Clock.now() + 10 * SECOND
+    while std.sys.Clock.now() < end {
+        match oxy.next_message<Msg>() {
+            .Some(.News(.Welcome(_))) => return "Welcome"
+            .Some(.News(.Refused(_))) => return "Refused"
+            .Some(.Lost) => return "Lost"
+            .Some(.Failed(_)) => return "Failed"
+            .Some(_) => ()
+            .None => std.time.sleep(std.time.millis(10))
+        }
+    }
+    "Nothing"
+}
+
+/// Runs a server while `n` news come in.
+fn news_of_server(listener: std.os.Fd, n: u64) -> Vec<str>
+    needs { oxy.WindowSys, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, sql.Db } {
+    let stop = std.sync.Atomic.new(false)
+    let news: Vec<str> = []
+    scope {
+        let chat = fork { try { server.serve(listener, stop)? } catch { _ => () } }
+        for _ in 0..n { news.push(next_news()) }
+        stop.store(true, .Release)
+        std.tasks.Task.join_ok(move chat)
+    }
+    news
+}
+
+test "the connection comes back when the server does, and a wrong address ends the visit" {
+    provide {
+        oxy.WindowSys, std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live
+        std.sys.TlsRoots.Empty, http.LiteralLookup, sql.sqlite.Memory
+    } {
+        server.make_table()?
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let place = Place { name: "Ann", address: "127.0.0.1:${std.sys.Net.local_port(listener)?}" }
+        let orders = std.sync.Channel.unbounded<Order>()
+        let news: Vec<str> = []
+        scope {
+            let connection = fork { stay_connected(orders) }
+            let _ = orders.try_send(.Join(Place { name: "Ann", address: "nowhere" }))
+            news.push(next_news())
+            let _ = orders.try_send(.Join(place.clone()))
+            for one in news_of_server(listener, 1) { news.push(one.clone()) }
+            news.push(next_news())
+            for one in news_of_server(listener, 1) { news.push(one.clone()) }
+            std.sync.Channel.close(orders)
+            std.tasks.Task.join_ok(move connection)
+        }
+        std.sync.Channel.release(move orders)
+        assert news == ["Failed", "Welcome", "Lost", "Welcome"]
+    }
+}

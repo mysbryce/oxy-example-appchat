@@ -1,0 +1,17 @@
+namespace wire
+
+test "a message is the same after a trip as JSON" {
+    let news = News.Welcome([Line { id: 7, author: "Ann", text: "Hi \"Bob\"\nสวัสดี", at: 1_766_620_800_000 }])
+    assert std.json.decode<News>(std.json.encode(news))? == news
+    assert std.json.decode<Ask>(std.json.encode(Ask.Say("Hi")))? == Ask.Say("Hi")
+}
+
+test "clean takes only what the chat can show" {
+    assert clean_name("  Ann \n") == .Some("Ann")
+    assert clean_name("Ann\nBob") is .None
+    assert clean("one\ntwo", LONGEST_TEXT) == .Some("one\ntwo")
+    assert clean(" \n ", LONGEST_NAME) is .None
+    assert clean("a\u{1b}[31m", LONGEST_NAME) is .None
+    assert clean("a".repeat(LONGEST_NAME), LONGEST_NAME) is .Some(_)
+    assert clean("a".repeat(LONGEST_NAME + 1), LONGEST_NAME) is .None
+}

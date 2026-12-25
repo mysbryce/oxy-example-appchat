@@ -1,0 +1,56 @@
+namespace server
+
+/// Everybody who is connected, and what they said. It knows nothing about sockets.
+struct Room { clients: Vec<Client> = [] }
+
+/// Does what the client with this number asks.
+fn Room.hear(mut r: Room, number: u64, move ask: wire.Ask, now_ms: i64) needs { sql.Db } {
+    // The app says everything again that comes after a refusal, so nothing of it may stay.
+    if r.clients[number].refused { return }
+    let name = r.clients[number].name.clone()
+    match ask {
+        .Join(wanted) => {
+            let wanted = wire.clean_name(wanted) ?? return r.refuse(number, "Please choose another name.")
+            if name != "" { return r.refuse(number, "You are here already.") }
+            if r.people().contains(wanted) { return r.refuse(number, "Somebody with this name is here already.") }
+            let lines = last_lines() catch { _ => return r.refuse(number, "The server cannot read its messages.") }
+            r.clients[number].name = wanted
+            r.tell(number, .Welcome(lines))
+            r.tell_all(.People(r.people()))
+        }
+        .Say(text) => {
+            if name == "" { return r.refuse(number, "Say your name first.") }
+            let text = wire.clean(text, wire.LONGEST_TEXT) ?? return r.refuse(number, "This message is empty or too long.")
+            let line = keep(name, text, now_ms) catch { _ => return r.refuse(number, "The server cannot keep this message.") }
+            r.tell_all(.Said(line))
+        }
+    }
+}
+
+/// The names of everybody who is here, in the order of the alphabet.
+fn Room.people(r: Room) -> Vec<str> {
+    let names: Vec<str> = []
+    for c in r.clients { if c.name != "" { names.push(c.name.clone()) } }
+    names.sort()
+    names
+}
+
+/// Forgets who had this number, and tells the others.
+fn Room.leave(mut r: Room, number: u64) {
+    let was_here = r.clients[number].name != ""
+    r.clients[number] = Client {}
+    if was_here { r.tell_all(.People(r.people())) }
+}
+
+fn Room.tell(mut r: Room, number: u64, news: wire.News) { r.clients[number].push(http.WS_OPCODE_TEXT, std.json.encode(news)) }
+
+fn Room.tell_all(mut r: Room, news: wire.News) {
+    let json = std.json.encode(news)
+    for i in 0..r.clients.len() { if r.clients[i].name != "" { r.clients[i].push(http.WS_OPCODE_TEXT, json) } }
+}
+
+fn Room.refuse(mut r: Room, number: u64, why: str) {
+    r.tell(number, .Refused(why.clone()))
+    r.clients[number].goodbye(http.WS_CLOSE_POLICY_VIOLATION)
+    r.clients[number].refused = true
+}

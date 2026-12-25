@@ -1,0 +1,79 @@
+namespace appchat
+
+/// What the window tells the connection.
+@derive(Eq) pub enum Order { Join(Place), Say(str), Leave }
+
+/// How a visit to the server ended.
+enum End { Left, Refused(str), Broken }
+
+const SECOND: u64 = 1_000_000_000
+
+/// Does what comes through `orders`, until it closes. It answers the window with `oxy.send`, which any thread can call.
+fn stay_connected(orders: std.sync.Channel<Order>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, oxy.WindowSys } {
+    loop {
+        let order = orders.recv() catch { _ => return }
+        if order is .Join(place) { visit(place, orders) }
+    }
+}
+
+/// Goes to the server, and goes there again each time the connection breaks, until the person leaves.
+fn visit(place: Place, orders: std.sync.Channel<Order>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, oxy.WindowSys } {
+    let was_inside = false
+    loop {
+        match talk(place, orders, mut was_inside) {
+            .Left => return
+            // After a broken connection the server can take a minute to see that we are gone, and refuses our own name until then.
+            .Refused(why) => { if !was_inside { oxy.send(Msg.Failed(why.clone())); return }; oxy.send(Msg.News(.Refused(why.clone()))) }
+            .Broken => if !was_inside { oxy.send(Msg.Failed("There is no chat at ${place.address}.")); return }
+        }
+        oxy.send(Msg.Lost)
+        // Whatever the person said meanwhile is in the draft again, so only `Leave` counts here.
+        let again = std.sys.Clock.now() + 2 * SECOND
+        while std.sys.Clock.now() < again {
+            match orders.recv_timeout(SECOND / 10) { .Ok(.Leave) | .Err(.Closed) => return, _ => () }
+        }
+    }
+}
+
+/// One connection, from the first message to the last.
+fn talk(place: Place, orders: std.sync.Channel<Order>, mut was_inside: bool) -> End
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, oxy.WindowSys } {
+    let url = if place.address.contains("://") { place.address.clone() } else { "ws://${place.address}" }
+    let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, connect_timeout_ms: 5000 }
+    let c = http.WsConn.connect(url, [], .None, config) catch { _ => return .Broken }
+    defer c.close(http.WsClose.normal(), 500)
+    if !say(mut c, .Join(place.name.clone())) { return .Broken }
+    let heard = std.sys.Clock.now()
+    loop {
+        // shortcut: a waiting connection does not see an order, so we look 20 times a second. Use a waker when `WsConn` has one.
+        loop {
+            match orders.try_recv() {
+                .Ok(.Say(text)) => if !say(mut c, .Say(text.clone())) { return .Broken }
+                .Ok(.Join(_)) => ()
+                .Ok(.Leave) | .Err(.Closed) => return .Left
+                .Err(.Empty) => break
+            }
+        }
+        match (try c.next_event(std.sys.Clock.now() + SECOND / 20)) {
+            .Ok(.Some(.Closed(_))) | .Ok(.None) => return .Broken
+            .Ok(.Some(event)) => {
+                heard = std.sys.Clock.now()
+                if event is .Message(.Text(text)) {
+                    let news = std.json.decode<wire.News>(text) catch { _ => return .Broken }
+                    if news is .Refused(why) { return .Refused(why.clone()) }
+                    if news is .Welcome(_) { was_inside = true }
+                    oxy.send(Msg.News(news))
+                }
+            }
+            // The server asks for a sign of life every 25 seconds, so a longer silence means that it is gone.
+            .Err(.Transport(.Timeout { .. })) => if std.sys.Clock.now() > heard + 60 * SECOND { return .Broken }
+            .Err(_) => return .Broken
+        }
+    }
+}
+
+fn say(mut c: http.WsConn, ask: wire.Ask) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    (try c.send_text(std.json.encode(ask), std.sys.Clock.now() + 5 * SECOND)) is .Ok(_)
+}

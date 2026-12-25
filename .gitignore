@@ -1,0 +1,5 @@
+.blood/
+release/
+linked.blood
+*.exe
+chat.db*

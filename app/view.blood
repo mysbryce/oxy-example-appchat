@@ -1,0 +1,73 @@
+namespace appchat
+
+/// What the window shows. Its look is in `app.style`.
+fn view(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
+    match s.stage { .Outside | .Knocking => door(s, o), _ => room(s, o) }
+}
+
+/// The first screen: who are you, and where is the chat?
+fn door(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
+    let knocking = s.stage is .Knocking
+    let parts: Vec<oxy.native.Element<Msg>> = [
+        o.header(.{}, [o.h1("Appchat"), o.p("Talk to everybody on the same server.")]),
+        o.field("Name", o.input(.{ value: s.place.name.clone(), placeholder: "Ann", disabled: knocking }).onChange(Msg.Name)),
+        o.field("Server", o.input(.{ value: s.place.address.clone(), disabled: knocking }).onChange(Msg.Address)),
+    ]
+    if s.problem != "" { parts.push(o.p(s.problem.clone()).className("problem")) }
+    parts.push(o.button(if knocking { "Joining..." } else { "Join" }).disabled(knocking))
+    o.div(.{ className: "door" }, [
+        o.form(.{ className: "card" }, move parts).onSubmit(.Join),
+    ])
+}
+
+fn room(s: State, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
+    let inside = s.stage is .Inside
+    let people: Vec<oxy.native.Element<Msg>> = []
+    for name in s.people { if people.len() < 5 { people.push(o.avatar(letters(name), .{ size: "small", title: name.clone() })) } }
+    if s.people.len() > 5 { people.push(o.avatar("+${s.people.len() - 5}", .{ size: "small" })) }
+    let lines: Vec<oxy.native.Element<Msg>> = []
+    for i in 0..s.lines.len() { lines.push(line(s, i, o)) }
+    if lines.len() == 0 { lines.push(o.empty("bubble.left", "Nobody has said anything yet", "The first message is yours.", [])) }
+    o.div(.{ className: "room" }, [
+        o.div(.{ className: "top" }, [
+            o.avatar_group(move people),
+            o.span("${s.people.len()} here").className("quiet"),
+            o.span(s.problem.clone()).className("problem"),
+            o.div(.{ flexGrow: 1.0 }, []),
+            if inside { o.badge("Connected") } else { o.badge("Connecting again...", .{ variant: "danger" }) },
+            o.button("Leave").variant("ghost").size("small").onClick(.Leave),
+        ]),
+        o.div(.{ className: "lines", role: "log", ariaLabel: "Messages" }, move lines),
+        o.form(.{ className: "say" }, [
+            o.input(.{ value: s.draft.clone(), placeholder: "Message", ariaLabel: "Message" }).onChange(Msg.Draft),
+            o.button("Send").disabled(!inside),
+        ]).onSubmit(.Say),
+    ])
+}
+
+/// One message. Ours are on the right. Only the first of several by the same person says who it is.
+fn line(s: State, i: u64, o: oxy.native.Build<Msg>) -> oxy.native.Element<Msg> {
+    let Shown { line, time } = s.lines[i].clone()
+    let first = i == 0 || s.lines[i - 1].line.author != line.author
+    if line.author == s.place.name {
+        return o.div(.{ className: "line ours", key: "${line.id}" }, [o.span(time).className("time"), o.p(line.text).className("bubble")])
+    }
+    let said: Vec<oxy.native.Element<Msg>> = []
+    if first { said.push(o.span(line.author.clone()).className("author")) }
+    said.push(o.p(line.text).className("bubble"))
+    o.div(.{ className: "line", key: "${line.id}" }, [
+        if first { o.avatar(letters(line.author)) } else { o.div(.{ className: "no-avatar" }, []) },
+        o.div(.{ className: "said" }, move said),
+        o.span(time).className("time"),
+    ])
+}
+
+/// The first letters of at most two words, for the circle: `AL` for `Ada Lovelace`.
+fn letters(name: str) -> str {
+    let result = ""
+    let words: u64 = 0
+    for word in name.split(" ") {
+        for c in word.chars() { if words < 2 { result.push_char(c) }; words += 1; break }
+    }
+    result.upper()
+}

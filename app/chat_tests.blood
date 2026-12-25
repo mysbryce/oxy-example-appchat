@@ -1,0 +1,92 @@
+namespace appchat
+
+/// Does all of `msgs`, and gives back the state and what went to the connection.
+fn after(move s: State, move msgs: Vec<Msg>) -> (State, Vec<Order>) needs { oxy.desktop.DesktopSys, std.sys.Clock } {
+    let orders = std.sync.Channel.unbounded<Order>()
+    for msg in msgs { update(mut s, msg.clone(), orders) }
+    (move s, std.sync.Channel.into_vec(move orders))
+}
+
+fn inside() -> State { State { place: Place { name: "Ann" }, stage: .Inside } }
+fn said(id: i64, author: str, text: str) -> Msg { Msg.News(.Said(wire.Line { id, author: author.clone(), text: text.clone(), at: 0 })) }
+
+test "the app joins with a clean name, and only with a name" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, orders) = after(State {}, [.Name("  "), .Join])
+        assert s.stage is .Outside && s.problem != "" && orders.len() == 0
+        let (s, orders) = after(move s, [.Name(" Ann "), .Address("ws://chat:1"), .Join])
+        assert s.stage is .Knocking && s.problem == "" && s.place.name == "Ann"
+        assert orders == [.Join(Place { name: "Ann", address: "ws://chat:1" })]
+    }
+}
+
+test "a message leaves the field, and shows when the server says it" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, orders) = after(inside(), [.Draft(" Hi "), .Say, .Draft("  "), .Say])
+        assert orders == [.Say("Hi")] && s.waiting == ["Hi"] && s.lines.len() == 0
+        let (s, _) = after(move s, [said(1, "Bob", "Hey"), said(2, "Ann", "Hi")])
+        assert s.waiting.len() == 0 && s.lines.len() == 2 && s.lines[1].line.text == "Hi"
+    }
+}
+
+test "a message that is too long stays in the field" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let long = "a".repeat(wire.LONGEST_TEXT + 1)
+        let (s, orders) = after(inside(), [.Draft(long.clone()), .Say])
+        assert s.draft == long && s.problem != "" && orders.len() == 0
+    }
+}
+
+test "what the server did not get is in the field again, and nothing goes out without a connection" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, _) = after(inside(), [.Draft("one"), .Say, .Draft("two"), .Say, .Draft("three"), .Lost])
+        assert s.stage is .Lost && s.draft == "one two three" && s.waiting.len() == 0
+        let (s, orders) = after(move s, [.Say, .News(.Welcome([])), .Say])
+        assert s.stage is .Inside && s.draft == "" && orders == [.Say("one two three")]
+    }
+}
+
+test "Enter twice is one visit" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, orders) = after(State { place: Place { name: "Ann" } }, [.Join, .Join])
+        assert s.stage is .Knocking && orders.len() == 1
+        // The end of an old connection, which the person has left, says nothing about the new one.
+        let (s, _) = after(move s, [.Lost])
+        assert s.stage is .Knocking
+    }
+}
+
+test "after a break, the window says why the server refuses us, until we are inside again" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, _) = after(inside(), [.News(.Refused("Taken.")), .Lost])
+        assert s.stage is .Lost && s.problem == "Taken."
+        let (s, _) = after(move s, [.News(.Welcome([]))])
+        assert s.stage is .Inside && s.problem == ""
+    }
+}
+
+test "a refusal leads back to the first screen, which keeps the name" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, _) = after(State { place: Place { name: "Ann" }, stage: .Knocking }, [.Failed("Taken.")])
+        assert s.stage is .Outside && s.problem == "Taken." && s.place.name == "Ann"
+    }
+}
+
+test "after leaving, late news change nothing" {
+    provide { oxy.desktop.DesktopSys, std.sys.Clock.Live } {
+        let (s, orders) = after(inside(), [.Leave, said(1, "Bob", "Hey"), .Lost, .Failed("Gone.")])
+        assert orders == [.Leave] && s.stage is .Outside && s.lines.len() == 0 && s.problem == "" && s.place.name == "Ann"
+    }
+}
+
+test "the time of an older message has its day" {
+    provide { std.sys.Clock.Live } {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        assert shown(wire.Line { id: 1, author: "Ann", text: "", at: now }).time.len() == 5
+        assert shown(wire.Line { id: 1, author: "Ann", text: "", at: now - 40 * 86_400_000 }).time.contains(", ")
+    }
+}
+
+test "the circle has at most two letters" {
+    assert letters("ann") == "A" && letters("Ada  King Lovelace") == "AK" && letters("สมชาย") == "ส"
+}

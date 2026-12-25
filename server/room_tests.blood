@@ -1,0 +1,66 @@
+namespace server
+
+/// What the server has written to this client since the last look.
+fn Room.news(mut r: Room, number: u64) -> Vec<wire.News> fails { std.json.Bad } {
+    let news: Vec<wire.News> = []
+    while http.ws_decode_frame(r.clients[number].tx.view_of(), std.u64.MAX) is .Frame { frame, consumed } {
+        r.clients[number].tx.consume(consumed)
+        if frame.opcode == http.WS_OPCODE_TEXT { news.push(std.json.decode_bytes<wire.News>(frame.payload.view_of())?) }
+    }
+    news
+}
+
+test "everybody hears what somebody says" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        make_table()?
+        let room = Room { clients: [Client { open: true }, Client { open: true }, Client { open: true }] }
+        room.hear(0, .Join(" Bob "), 0)
+        assert room.news(0)? == [.Welcome([]), .People(["Bob"])]
+        room.hear(0, .Say("Hi"), 5)
+        let said = wire.Line { id: 1, author: "Bob", text: "Hi", at: 5 }
+        assert room.news(0)? == [.Said(said.clone())]
+
+        room.hear(1, .Join("Ann"), 0)
+        assert room.news(1)? == [.Welcome([said]), .People(["Ann", "Bob"])] && room.news(0)? == [.People(["Ann", "Bob"])]
+        // Nobody hears anything before they have said a name.
+        assert room.news(2)?.len() == 0
+
+        room.leave(0)
+        assert room.news(1)? == [.People(["Ann"])]
+    }
+}
+
+test "the room refuses what it cannot do" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        make_table()?
+        let room = Room { clients: [Client { open: true }] }
+        room.hear(0, .Join("Ann"), 0)
+        let _ = room.news(0)?
+        let wrong: Vec<(bool, wire.Ask)> = [
+            (false, .Say("Hi")), (false, .Join("Ann")), (false, .Join(" ")), (true, .Join("Bob")), (true, .Say("")), (true, .Say("a".repeat(wire.LONGEST_TEXT + 1)))
+        ]
+        for (named, ask) in wrong {
+            room.clients.push(Client { open: true, name: if named { "Bob" } else { "" } })
+            let number = room.clients.len() - 1
+            room.hear(number, ask.clone(), 0)
+            let news = room.news(number)?
+            assert room.clients[number].leaving && news.len() == 1 && news[0] is .Refused(_)
+            room.leave(number)
+        }
+        assert last_lines()?.len() == 0
+    }
+}
+
+test "what comes after a refusal does not count, and nobody hears it" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        make_table()?
+        let room = Room { clients: [Client { open: true, name: "Ann" }, Client { open: true, name: "Bob" }] }
+        room.hear(0, .Say(""), 0)
+        room.hear(0, .Say("Hi"), 0)
+        assert last_lines()?.len() == 0 && room.news(1)?.len() == 0
+        // The goodbye is the last frame, also when somebody else still talks.
+        let _ = room.news(0)?
+        room.hear(1, .Say("Hello"), 0)
+        assert room.news(1)?.len() == 1 && room.clients[0].tx.len() == 0
+    }
+}

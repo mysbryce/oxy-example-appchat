@@ -1,0 +1,99 @@
+namespace server
+
+/// The longest frame that can have a message: JSON can make a text six times as long.
+const LONGEST_FRAME: u64 = wire.LONGEST_TEXT * 6 + 100
+const LONGEST_HEAD: u64 = 16_384
+
+/// One connection, without its socket: what came in, and what still has to go out.
+struct Client {
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How much of `tx` is out already.
+    sent: u64 = 0
+    scanned: u64 = 0
+    /// True after the HTTP request that turns the connection into a WebSocket.
+    open: bool = false
+    /// Empty until somebody said a name.
+    name: str = ""
+    /// When the connection came.
+    came: u64 = 0
+    /// When the last bytes came in, and if we asked for more since then.
+    heard: u64 = 0
+    asked: bool = false
+    /// Nothing more comes in, and the connection closes when `tx` is out.
+    leaving: bool = false
+    /// We said no to something, so what came after it does not count either.
+    refused: bool = false
+    /// The other side is gone, so nothing goes out any more.
+    broken: bool = false
+    /// The socket took no more the last time, so we wait until it does.
+    full: bool = false
+}
+
+/// Takes everything that is complete out of `rx`, answers what is only about the connection, and gives back the messages.
+fn Client.read(mut c: Client) -> Vec<wire.Ask> {
+    let asks: Vec<wire.Ask> = []
+    if !c.open && !c.leaving { c.greet() }
+    while c.open && !c.leaving {
+        match http.ws_decode_frame(c.rx.view_of(), LONGEST_FRAME) {
+            .Incomplete => break
+            .TooLarge { .. } => c.goodbye(http.WS_CLOSE_MESSAGE_TOO_BIG)
+            .Malformed => c.goodbye(http.WS_CLOSE_PROTOCOL_ERROR)
+            .Frame { frame, consumed } => {
+                c.rx.consume(consumed)
+                if !frame.masked { c.goodbye(http.WS_CLOSE_PROTOCOL_ERROR); break }
+                match frame.opcode {
+                    http.WS_OPCODE_PING => c.push(http.WS_OPCODE_PONG, frame.payload.view_of())
+                    http.WS_OPCODE_PONG => ()
+                    http.WS_OPCODE_CLOSE => c.goodbye(http.WS_CLOSE_NORMAL)
+                    // shortcut: a message has to be one frame, as the app sends it. Join the parts when another program sends more.
+                    _ => match read_ask(frame) {
+                        .Some(ask) => asks.push(ask)
+                        .None => c.goodbye(http.WS_CLOSE_UNSUPPORTED_DATA)
+                    }
+                }
+            }
+        }
+    }
+    asks
+}
+
+fn read_ask(frame: http.WsFrame) -> Option<wire.Ask> {
+    if !frame.fin || frame.opcode != http.WS_OPCODE_TEXT { return .None }
+    try { .Some(std.json.decode_bytes<wire.Ask>(frame.payload.view_of())?) } catch { std.json.Bad { .. } => .None }
+}
+
+/// Answers the HTTP request at the start of every WebSocket, when all of it is there.
+fn Client.greet(mut c: Client) {
+    let end = http.scan_head(c.rx.view_of(), mut c.scanned) catch { std.NotFound {} => { c.leaving = c.rx.len() > LONGEST_HEAD; return } }
+    let key = key_of(c.rx.view_of(), end) ?? ""
+    c.rx.consume(end)
+    c.open = http.write_websocket_upgrade(mut c.tx, key, "", b"")
+    if !c.open {
+        c.tx.push_str("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        c.leaving = true
+    }
+}
+
+/// The key of a WebSocket request. `None` for any other request, and for one from a website: a browser says so in `Origin`,
+/// and without this check every page that somebody visits could read and write in the chat on their computer.
+fn key_of(rx: [u8], end: u64) -> Option<str> {
+    let head = http.parse_head(rx, end) catch { http.Rejected { .. } => return .None }
+    if header(rx, head, "Origin") is .Some(_) || !(head.method is .Get) { return .None }
+    if !((head.upgrade_protocol(rx) ?? "").eq_ignore_ascii_case("websocket")) { return .None }
+    if (header(rx, head, "Sec-WebSocket-Version") ?? "") != "13" { return .None }
+    header(rx, head, "Sec-WebSocket-Key")
+}
+
+fn header(rx: [u8], head: http.RequestHead, name: str) -> Option<str> {
+    let at = http.header(rx, head, name) catch { std.NotFound {} => return .None }
+    .Some(std.bytes.to_str(rx[at.off.to_u64()..at.off.to_u64() + at.len.to_u64()]) ?? return .None)
+}
+
+/// Sends a frame, but none after the goodbye.
+fn Client.push(mut c: Client, opcode: u8, payload: [u8]) { if !c.leaving { http.ws_encode_frame_into(mut c.tx, true, opcode, payload, .None) } }
+
+fn Client.goodbye(mut c: Client, code: u16) {
+    if c.open { c.push(http.WS_OPCODE_CLOSE, [(code >> 8).to_u8(), code.to_u8()]) }
+    c.leaving = true
+}

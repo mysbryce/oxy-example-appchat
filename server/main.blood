@@ -1,0 +1,30 @@
+namespace server
+
+const FILE: str = "chat.db"
+
+/// Starts the chat: `blood run server.main` for this computer only, or `blood run server.main 0.0.0.0:7878` for the whole network.
+pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let address = if args.len() > 0 {
+        std.sys.SocketAddr.parse(args[0]) catch { _ => { say("${args[0]} is not an address, such as 0.0.0.0:${wire.PORT}."); return } }
+    } else {
+        std.sys.SocketAddr.localhost(wire.PORT)
+    }
+    start(address) catch {
+        std.sys.IoError { kind, .. } => say("The chat cannot be at ${address.text()}: $kind")
+        e => say("$FILE does not work: $e")
+    }
+}
+
+fn start(address: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    let listener = std.sys.Net.listen(address, std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    provide { sql.sqlite.Open(FILE, .{}) } {
+        make_table()?
+        say("The chat is at ws://${address.text()}, and its messages are in $FILE. Press Ctrl+C to stop it.")
+        serve(listener, std.sync.Atomic.new(false))?
+    }
+}
+
+/// What the server says in the terminal. Without a terminal, it goes on in silence.
+fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }

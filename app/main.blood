@@ -1,0 +1,24 @@
+namespace appchat
+
+// Two windows can be open at once, so that one person can try the chat alone.
+const WINDOW: oxy.Window = oxy.Window { id: "appchat", title: "Appchat", width: 720.0, height: 560.0, one_window: false }
+
+pub fn main() fails { oxy.Error } {
+    provide {
+        oxy.native.Host, oxy.desktop.DesktopSys, std.tasks.Tasks = std.tasks.PoolTasks
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.sys.Dns.Live, http.DnsLookup
+    } {
+        let place = oxy.desktop.load_settings(WINDOW, Place {})
+        let orders = std.sync.Channel.unbounded<Order>()
+        // The connection has its own thread, so that the window never waits for the network.
+        let end = scope {
+            let connection = fork { stay_connected(orders) }
+            let end = try oxy.native.run(WINDOW, State { place: move place }, { mut s, move msg => update(mut s, move msg, orders) }, view, STYLE)
+            std.sync.Channel.close(orders)
+            std.tasks.Task.join_ok(move connection)
+            end
+        }
+        std.sync.Channel.release(move orders)
+        end?
+    }
+}

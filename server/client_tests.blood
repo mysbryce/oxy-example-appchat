@@ -1,0 +1,82 @@
+namespace server
+
+const HELLO: str = "GET / HTTP/1.1\r\nHost: 127.0.0.1:7878\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+
+fn sent(c: Client) -> str { std.bytes.to_str(c.tx.view_of()) ?? "" }
+
+fn opened() -> Client {
+    let c = Client {}
+    c.rx.push_str("$HELLO\r\n")
+    let _ = c.read()
+    c.tx.clear()
+    c
+}
+
+/// A frame as a client writes it.
+fn frame(text: str, opcode: u8 = http.WS_OPCODE_TEXT, fin: bool = true) -> std.bytes.Bytes {
+    http.ws_encode_frame(fin, opcode, text, .Some([1, 2, 3, 4]))
+}
+
+test "a connection opens when all of the request is there" {
+    let c = Client {}
+    c.rx.push_str(HELLO)
+    assert c.read().len() == 0 && !c.open && !c.leaving && c.tx.len() == 0
+    c.rx.push_str("\r\n")
+    let _ = c.read()
+    // The key and its answer are the ones in RFC 6455.
+    assert c.open && sent(c).starts_with("HTTP/1.1 101 ") && sent(c).contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+}
+
+test "a website and everything else that is not a WebSocket stay outside" {
+    let requests: Vec<str> = [
+        "${HELLO}Origin: https://example.com\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        "$HELLO\r\n".replace("Version: 13", "Version: 8")
+        "$HELLO\r\n".replace("GET", "POST")
+        "\r\n\r\n\r\n"
+    ]
+    for request in requests {
+        let c = Client {}
+        c.rx.push_str(request)
+        let _ = c.read()
+        assert c.leaving && !c.open && sent(c).starts_with("HTTP/1.1 400 ")
+    }
+    let endless = Client {}
+    endless.rx.push_str("a".repeat(LONGEST_HEAD + 1))
+    let _ = endless.read()
+    assert endless.leaving
+}
+
+test "messages arrive also in pieces, and several at once" {
+    let c = opened()
+    let two = frame(std.json.encode(wire.Ask.Join("Ann")))
+    two.push_bytes(frame(std.json.encode(wire.Ask.Say("Hi"))).view_of())
+    let half = two.len() - 5
+    c.rx.push_bytes(two.view_of()[0..half])
+    assert c.read() == [wire.Ask.Join("Ann")]
+    c.rx.push_bytes(two.view_of()[half..two.len()])
+    assert c.read() == [wire.Ask.Say("Hi")] && c.rx.len() == 0
+}
+
+test "a ping gets its answer" {
+    let c = opened()
+    c.rx.push_bytes(frame("beep", http.WS_OPCODE_PING).view_of())
+    assert c.read().len() == 0 && !c.leaving
+    assert c.tx.view_of() == http.ws_encode_frame(true, http.WS_OPCODE_PONG, "beep", .None).view_of()
+}
+
+test "wrong frames end the connection" {
+    let wrong: Vec<std.bytes.Bytes> = [
+        http.ws_encode_frame(true, http.WS_OPCODE_TEXT, std.json.encode(wire.Ask.Say("Hi")), .None)
+        frame("not JSON")
+        frame("\"Hi\"", http.WS_OPCODE_BINARY)
+        frame("part", http.WS_OPCODE_TEXT, false)
+        frame("a".repeat(LONGEST_FRAME + 1))
+        frame("", http.WS_OPCODE_CLOSE)
+    ]
+    for bytes in wrong {
+        let c = opened()
+        c.rx.push_bytes(bytes.view_of())
+        assert c.read().len() == 0 && c.leaving && c.tx.view_of()[0] == 0x88
+    }
+}

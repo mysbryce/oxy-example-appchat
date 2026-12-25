@@ -1,0 +1,30 @@
+namespace appchat
+
+test "somebody joins and talks, with the real window and a real server" {
+    provide {
+        oxy.native.Host, oxy.desktop.DesktopSys, std.tasks.Tasks = std.tasks.PoolTasks
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, http.LiteralLookup, sql.sqlite.Memory
+    } {
+        server.make_table()?
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let state = State { place: Place { address: "127.0.0.1:${std.sys.Net.local_port(listener)?}" } }
+        let orders = std.sync.Channel.unbounded<Order>()
+        let stop = std.sync.Atomic.new(false)
+        let end = scope {
+            let chat = fork { try { server.serve(listener, stop)? } catch { _ => () } }
+            let connection = fork { stay_connected(orders) }
+            let end = try oxy.native.check(WINDOW, move state, { mut s, move msg => update(mut s, move msg, orders) }, view, [
+                .See("Talk to everybody on the same server."), .Type("Name", "Ann\n"), .See("1 here"), .See("Connected")
+                .Type("Message", "Good morning\n"), .See("Good morning"), .Click("Leave"), .Click("Join"), .See("Good morning")
+            ], STYLE)
+            std.sync.Channel.close(orders)
+            stop.store(true, .Release)
+            std.tasks.Task.join_ok(move connection)
+            std.tasks.Task.join_ok(move chat)
+            end
+        }
+        std.sync.Channel.release(move orders)
+        end?
+    }
+}

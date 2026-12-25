@@ -1,0 +1,110 @@
+namespace server
+
+const LISTENER: u64 = std.u64.MAX
+const SECOND: u64 = 1_000_000_000
+/// After this time without a sound the server asks if somebody is still there, and after twice the time they are gone.
+const QUIET: u64 = 25 * SECOND
+/// Somebody who does not read gets this many bytes, and then loses the connection.
+const MOST_WAITING: u64 = 4_194_304
+const MOST_CLIENTS: u64 = 500
+
+/// Runs the chat on `listener` until `stop` is true. One thread does everything, so no two of them can change the messages at once.
+pub fn serve(listener: std.os.Fd, stop: std.sync.Atomic<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, sql.Db } fails { std.sys.IoError } {
+    let room = Room {}
+    let sockets = Vec.new_linear<Option<std.os.Fd>>()
+    defer { Vec.drain_with<Option<std.os.Fd>>(move sockets) { move socket => if move socket is .Some(fd) { std.sys.Net.close_quiet(move fd) } } }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+
+    while !stop.load(.Acquire) {
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(SECOND / 4))?
+        for event in events {
+            let number = event.token.raw
+            if number == LISTENER { accept(listener, mut room, mut sockets, mut poller)?; continue }
+            if !event.readable || room.clients[number].leaving { continue }
+            if sockets[number] is .Some(fd) { if !receive(fd, mut room.clients[number]) { room.clients[number].broken = true } }
+            for ask in room.clients[number].read() { room.hear(number, ask.clone(), std.time.wall_ns() / 1_000_000) }
+        }
+        let now = std.sys.Clock.now()
+        // Who leaves is news for the others, so this goes on until nobody else leaves.
+        loop {
+            let left = false
+            for i in 0..room.clients.len() {
+                let stays: bool = if sockets[i] is .Some(fd) { send(fd, i, now, mut room.clients[i], mut poller) } else { continue }
+                if stays { continue }
+                let gone = std.mem.replace<Option<std.os.Fd>>(mut sockets[i], .None)
+                if move gone is .Some(fd) {
+                    let _ = try std.sys.Poll.deregister_fd(mut poller, fd.borrow())
+                    std.sys.Net.close_quiet(move fd)
+                }
+                room.leave(i)
+                left = true
+            }
+            if !left { break }
+        }
+    }
+}
+
+/// Takes everybody who waits at the door. Whoever comes in gets the first free number.
+fn accept(listener: std.os.Fd, mut room: Room, mut sockets: Vec<Option<std.os.Fd>>, mut poller: std.sys.Poller)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    loop {
+        // Somebody can be gone again before we open the door. That is no reason to stop.
+        let fd: std.os.Fd = match (try std.sys.Net.accept_nonblocking(listener)) { .Ok(fd) => move fd, .Err(_) => return }
+        let number: u64 = 0
+        while number < room.clients.len() && sockets[number] is .Some(_) { number += 1 }
+        if number == MOST_CLIENTS { std.sys.Net.close_quiet(move fd); continue }
+        if number == room.clients.len() {
+            room.clients.push(Client {})
+            sockets.push_linear(.None)
+        }
+        room.clients[number].came = std.sys.Clock.now()
+        room.clients[number].heard = room.clients[number].came
+        std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: number }, std.sys.Interest.of(.Readable)) catch {
+            _ => { std.sys.Net.close_quiet(move fd); continue }
+        }
+        let none = std.mem.replace<Option<std.os.Fd>>(mut sockets[number], .Some(move fd))
+        if move none is .Some(old) { std.sys.Net.close_quiet(move old) }
+    }
+}
+
+/// Reads what is there. False when the connection is over.
+fn receive(fd: std.os.Fd, mut c: Client) -> bool needs { std.sys.Net, std.sys.Clock } {
+    match (try std.sys.Net.recv_upto(fd, mut c.rx, 65_536)) {
+        .Ok(0) => false
+        .Ok(_) => { c.heard = std.sys.Clock.now(); c.asked = false; true }
+        .Err(e) => e.kind is .WouldBlock || e.is_interrupted()
+    }
+}
+
+/// Sends what waits, as much as the socket takes. False when the connection is over.
+fn send(fd: std.os.Fd, number: u64, now: u64, mut c: Client, mut poller: std.sys.Poller) -> bool needs { std.sys.Net, std.sys.Poll } {
+    // Who never says a name takes the place of somebody else.
+    if c.broken || now > c.heard + 2 * QUIET || (c.name == "" && now > c.came + QUIET) { return false }
+    if !c.asked && now > c.heard + QUIET {
+        c.push(http.WS_OPCODE_PING, b"")
+        c.asked = true
+    }
+    let full = false
+    while !full && c.sent < c.tx.len() {
+        match (try std.sys.Net.send_from(fd, c.tx, c.sent)) {
+            .Ok(n) => c.sent += n
+            .Err(e) => { if !(e.kind is .WouldBlock || e.is_interrupted()) { return false }; full = true }
+        }
+    }
+    if !full || c.sent > c.tx.len() / 2 { c.tx.consume(c.sent); c.sent = 0 }
+    if c.tx.len() - c.sent > MOST_WAITING || (c.leaving && !full) { return false }
+    if full != c.full || c.leaving {
+        c.full = full
+        let reads = std.sys.Interest.of(.Readable)
+        // Nobody reads what comes after the goodbye, so it must not wake the server again and again.
+        let wants = if c.leaving { std.sys.Interest.of(.Writable) } else if full { reads.with(.Writable) } else { reads }
+        let changed = try std.sys.Poll.modify_fd(mut poller, fd.borrow(), std.sys.Token { raw: number }, wants)
+        if changed is .Err(_) { return false }
+    }
+    true
+}

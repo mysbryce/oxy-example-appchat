@@ -1,0 +1,107 @@
+namespace appchat
+
+/// Where the chat is, and who we are there. The app remembers it until the next time.
+@derive(Eq, std.Json) pub struct Place { name: str = "", address: str = wire.ADDRESS }
+
+pub enum Stage {
+    /// The first screen, which asks for the place.
+    Outside
+    /// We knocked, and wait for the answer.
+    Knocking
+    Inside
+    /// We were inside, and the connection tries to come back.
+    Lost
+}
+
+pub struct State {
+    place: Place = Place {}
+    stage: Stage = .Outside
+    /// What went wrong, in words for the person.
+    problem: str = ""
+    draft: str = ""
+    /// What we said, until the server says it too.
+    waiting: Vec<str> = []
+    people: Vec<str> = []
+    lines: Vec<Shown> = []
+}
+
+/// A message, with its time as the window shows it.
+pub struct Shown { line: wire.Line, time: str }
+
+@derive(std.Json) pub enum Msg {
+    // From the window.
+    Name(str), Address(str), Join, Draft(str), Say, Leave
+    // From the connection.
+    News(wire.News), Lost, Failed(str)
+}
+
+/// Changes the state for each message. `orders` is the way to the connection.
+fn update(mut s: State, move msg: Msg, orders: std.sync.Channel<Order>) needs { oxy.desktop.DesktopSys, std.sys.Clock } {
+    match msg {
+        .Name(name) => s.place.name = name.clone()
+        .Address(address) => s.place.address = address.clone()
+        .Join => {
+            // Two of them would be two visits, one after the other.
+            if !(s.stage is .Outside) { return }
+            s.problem = ""
+            if wire.clean_name(s.place.name) is .Some(name) {
+                s.place.name = name.clone()
+                s.stage = .Knocking
+                let _ = orders.try_send(.Join(s.place.clone()))
+            } else { s.problem = "Please write a name, with at most ${wire.LONGEST_NAME} letters." }
+        }
+        .Draft(text) => { s.draft = text.clone(); s.problem = "" }
+        .Say => {
+            if !(s.stage is .Inside) || s.draft.trim() == "" { return }
+            if wire.clean(s.draft, wire.LONGEST_TEXT) is .Some(text) {
+                s.waiting.push(text.clone())
+                let _ = orders.try_send(.Say(text.clone()))
+                s.draft = ""
+            } else { s.problem = "This message is too long." }
+        }
+        .Leave => {
+            let _ = orders.try_send(.Leave)
+            s = State { place: s.place.clone() }
+        }
+        .News(news) => { if !(s.stage is .Outside) { hear(mut s, news) } }
+        .Lost => {
+            if !(s.stage is .Inside) { return }
+            s.stage = .Lost
+            // Nobody knows if the server got these, so they go back to the person.
+            for i in 0..s.waiting.len() { s.draft = "${s.waiting[s.waiting.len() - 1 - i]} ${s.draft}".trim().clone() }
+            s.waiting = []
+        }
+        .Failed(why) => { if s.stage is .Knocking { s = State { place: s.place.clone(), problem: why.clone() } } }
+    }
+}
+
+fn hear(mut s: State, news: wire.News) needs { oxy.desktop.DesktopSys, std.sys.Clock } {
+    match news {
+        .Welcome(lines) => {
+            // The next start of the app begins with a place that works. It is not worth a message when that fails.
+            if s.stage is .Knocking { let _ = try oxy.desktop.save_settings(WINDOW, s.place) }
+            s.stage = .Inside
+            s.problem = ""
+            s.lines = []
+            for line in lines { s.lines.push(shown(line)) }
+        }
+        .Said(line) => {
+            if line.author == s.place.name { let _ = try s.waiting.remove(0) }
+            s.lines.push(shown(line))
+        }
+        .People(names) => s.people = names.clone()
+        .Refused(why) => s.problem = why.clone()
+    }
+}
+
+/// The time of a message today, and the day too for an older one.
+fn shown(line: wire.Line) -> Shown needs { std.sys.Clock } {
+    let at = std.time.Timestamp { ns: line.at * 1_000_000 }
+    let words = try {
+        let day = std.time.format_civil(std.time.local(at)?, "%e %b")
+        let today = std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%e %b")
+        let time = std.time.format_civil(std.time.local(at)?, "%H:%M")
+        if day == today { time } else { "$day, $time" }
+    } catch { _ => "" }
+    Shown { line: line.clone(), time: words }
+}

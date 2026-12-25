@@ -1,0 +1,30 @@
+namespace server
+
+test "messages are still there after the server starts again" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { folder.close_quiet() }
+        let path = folder.join("chat.db")?
+        let kept: Vec<wire.Line> = []
+        provide { sql.sqlite.Open(path, .{}) } {
+            make_table()?
+            assert last_lines()?.len() == 0
+            kept.push(keep("Ann", "It's \"quoted\"; DROP TABLE lines", 1000)?)
+            kept.push(keep("บ๊อบ", "สวัสดี", 2000)?)
+        }
+        provide { sql.sqlite.Open(path, .{}) } {
+            make_table()?
+            assert last_lines()? == kept
+        }
+        assert kept[0].text == "It's \"quoted\"; DROP TABLE lines" && kept[1] == wire.Line { id: 2, author: "บ๊อบ", text: "สวัสดี", at: 2000 }
+    }
+}
+
+test "who comes in gets only the newest messages" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        make_table()?
+        for i in 0..SHOWN + 5 { let _ = keep("Ann", "$i", i)? }
+        let lines = last_lines()?
+        assert lines.len() == SHOWN.to_u64() && lines[0].text == "5" && lines[lines.len() - 1].text == "${SHOWN + 4}"
+    }
+}

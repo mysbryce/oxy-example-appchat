@@ -1,0 +1,26 @@
+namespace server
+
+/// How many messages somebody gets who comes in.
+const SHOWN: i64 = 100
+
+@derive(sql.Row) struct Row { id: i64, author: str, text: str, at: i64 }
+
+fn Row.line(move r: Row) -> wire.Line { wire.Line { id: r.id, author: r.author, text: r.text, at: r.at } }
+
+/// Makes the table for the messages, unless the file has it already. Any SQLite program can read it.
+pub fn make_table() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS lines (id INTEGER PRIMARY KEY, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)")?
+}
+
+/// Keeps a message, and gives it back with its number.
+fn keep(author: str, text: str, at: i64) -> wire.Line needs { sql.Db } fails { sql.Error } {
+    sql.returning_one<Row>("INSERT INTO lines (author, text, at) VALUES (?, ?, ?) RETURNING *", [sql.text(author), sql.text(text), sql.int(at)])?.line()
+}
+
+/// The newest `SHOWN` messages, oldest first.
+fn last_lines() -> Vec<wire.Line> needs { sql.Db } fails { sql.Error } {
+    let rows = sql.query_as<Row>("SELECT * FROM (SELECT * FROM lines ORDER BY id DESC LIMIT ?) ORDER BY id", [sql.int(SHOWN)])?
+    let lines: Vec<wire.Line> = []
+    for row in rows { lines.push(row.clone().line()) }
+    lines
+}

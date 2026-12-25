@@ -1,0 +1,44 @@
+/// What the app and the server say to each other. Each message is JSON, in a WebSocket frame with text.
+namespace wire
+
+/// What the app sends.
+@derive(Eq, std.Json) pub enum Ask {
+    /// Comes in with this name. It has to be the first message.
+    Join(str)
+    /// Says this to everybody.
+    Say(str)
+}
+
+/// What the server sends.
+@derive(Eq, std.Json) pub enum News {
+    /// The answer to `Join`: the last lines, oldest first.
+    Welcome(Vec<Line>)
+    /// Somebody said something. The one who said it gets this too.
+    Said(Line)
+    /// Everybody who is here now.
+    People(Vec<str>)
+    /// Why the server closes the connection.
+    Refused(str)
+}
+
+/// One message in the chat. `at` is in milliseconds since 1970.
+@derive(Eq, std.Json) pub struct Line { id: i64, author: str, text: str, at: i64 }
+
+/// In bytes. The server refuses more, and the app does not send it.
+pub const LONGEST_NAME: u64 = 40
+pub const LONGEST_TEXT: u64 = 4000
+
+/// Where the server listens when nobody says otherwise.
+pub const PORT: u16 = 7878
+pub const ADDRESS: str = "ws://127.0.0.1:7878"
+
+/// The same for a name, which has one line. Otherwise `Ann` and a second line could look like another person.
+pub fn clean_name(name: str) -> Option<str> { if name.trim().contains("\n") { .None } else { clean(name, LONGEST_NAME) } }
+
+/// `text` without the spaces around it, when it has 1 to `longest` bytes and no control characters except new lines.
+pub fn clean(text: str, longest: u64) -> Option<str> {
+    let text = text.trim()
+    if text.len() == 0 || text.len() > longest { return .None }
+    for i in 0..text.len() { if (text.byte(i) < 32 && text.byte(i) != 10) || text.byte(i) == 127 { return .None } }
+    .Some(text.clone())
+}
