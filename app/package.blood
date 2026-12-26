@@ -10,10 +10,10 @@ Package {
     deps: [
         Dep { name: "wire" }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "oxy", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.14", path: "pkg/oxy" }, allow_ffi: true }
-        Dep { name: "oxy.desktop", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.14", path: "pkg/oxy/desktop" }, allow_ffi: true }
-        Dep { name: "oxy.style", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.14", path: "pkg/oxy/style" } }
-        Dep { name: "oxy.native", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.14", path: "pkg/oxy/native" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "oxy", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.15", path: "pkg/oxy" }, allow_ffi: true }
+        Dep { name: "oxy.desktop", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.15", path: "pkg/oxy/desktop" }, allow_ffi: true }
+        Dep { name: "oxy.style", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.15", path: "pkg/oxy/style" } }
+        Dep { name: "oxy.native", source: .Git { url: "https://github.com/mysbryce/oxy", tag: "v0.7.15", path: "pkg/oxy/native" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
 }

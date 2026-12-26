@@ -48,20 +48,20 @@ Lock {
     LockedDep {
       name: "oxy"
       url: "https://github.com/mysbryce/oxy"
-      version: "0.7.14"
-      ref: "refs/tags/v0.7.14"
-      commit: "af10019c060a2e5580473c55c39dac4aaee5e341"
-      hash: "blake3:436c01b99deb1fc1d61f6c7c89fe3317362df04899f64da60147ad3e3eaf1187"
+      version: "0.7.15"
+      ref: "refs/tags/v0.7.15"
+      commit: "54e80b88e178166c0b43025f5ef3b64bbbfcc6d7"
+      hash: "blake3:4823f45fb18b96d943fe3fee2672ae5fa7a3199f8470c9687b85618577dbe432"
       path: "pkg/oxy"
       allow_ffi: true
     }
     LockedDep {
       name: "oxy.desktop"
       url: "https://github.com/mysbryce/oxy"
-      version: "0.7.14"
-      ref: "refs/tags/v0.7.14"
-      commit: "af10019c060a2e5580473c55c39dac4aaee5e341"
-      hash: "blake3:082c3b1d5bcbd4c95874a14b4a879d984e0fc60f05318a6434499f15dc250676"
+      version: "0.7.15"
+      ref: "refs/tags/v0.7.15"
+      commit: "54e80b88e178166c0b43025f5ef3b64bbbfcc6d7"
+      hash: "blake3:cae3e97c130f93567690a3b50f1b0bd31f7dee5ce339a0275fd7729a314ae6a3"
       path: "pkg/oxy/desktop"
       deps: ["oxy"]
       allow_ffi: true
@@ -69,10 +69,10 @@ Lock {
     LockedDep {
       name: "oxy.native"
       url: "https://github.com/mysbryce/oxy"
-      version: "0.7.14"
-      ref: "refs/tags/v0.7.14"
-      commit: "af10019c060a2e5580473c55c39dac4aaee5e341"
-      hash: "blake3:3f88051b824be870254060367e17547ee20cdcc785790ffebde5c7ebee729188"
+      version: "0.7.15"
+      ref: "refs/tags/v0.7.15"
+      commit: "54e80b88e178166c0b43025f5ef3b64bbbfcc6d7"
+      hash: "blake3:52e7068161807a9d17dea7503bf530ccdfb8691abd6bda6f1f56b09edf09bad5"
       path: "pkg/oxy/native"
       deps: ["oxy", "oxy.style", "ui", "ui.app"]
       allow_ffi: true
@@ -81,10 +81,10 @@ Lock {
     LockedDep {
       name: "oxy.style"
       url: "https://github.com/mysbryce/oxy"
-      version: "0.7.14"
-      ref: "refs/tags/v0.7.14"
-      commit: "af10019c060a2e5580473c55c39dac4aaee5e341"
-      hash: "blake3:154828a6e8f8e075897c61ed845c6013c6fdf7647ffb39129f28a94b2756f726"
+      version: "0.7.15"
+      ref: "refs/tags/v0.7.15"
+      commit: "54e80b88e178166c0b43025f5ef3b64bbbfcc6d7"
+      hash: "blake3:b90409c995cb1a241d1a5e479912cf57266e4e36198c6a9e73415d88313d3fff"
       path: "pkg/oxy/style"
       deps: ["color"]
     }
