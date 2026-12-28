@@ -13,7 +13,7 @@ A small chat for the desktop: an example of an app made with [Oxy](https://githu
 
 ## Try it
 
-You need Windows, [Blood 0.0.23](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md) and the [`oxy` command](https://oxy.bloodpkgs.org/install).
+You need Windows, [Blood 0.0.25](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md) and the [`oxy` command](https://oxy.bloodpkgs.org/install).
 
 ```sh
 git clone https://github.com/mysbryce/oxy-example-appchat
